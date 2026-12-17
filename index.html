@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>動画高画質化（480p → 1080p）</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f7f9; --card: #ffffff; --text: #1d2330; --muted: #667085; --line: #e3e6ec;
+    --accent: #2f6bff; --accent-weak: #e8efff; --ok: #138a4c; --err: #c4302b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #14161b; --card: #1d2028; --text: #e8eaf0; --muted: #9aa3b5; --line: #2e323d;
+            --accent: #6b95ff; --accent-weak: #232c44; --ok: #4cc38a; --err: #ff7b72; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.6 system-ui, "Yu Gothic UI", "Hiragino Sans", "Meiryo", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 28px 18px 60px; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  h1 span { color: var(--muted); font-weight: 500; font-size: 18px; margin-left: 6px; }
+  h2 { font-size: 15px; margin: 0 0 12px; }
+  .lead { color: var(--muted); margin: 0 0 20px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px; margin-bottom: 14px; }
+  .notice { border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; }
+  .notice.error { background: color-mix(in srgb, var(--err) 12%, transparent); color: var(--err); }
+  .drop { display: block; border: 2px dashed var(--line); border-radius: 10px; padding: 26px 16px; text-align: center;
+          cursor: pointer; transition: border-color .15s, background .15s; }
+  .drop:hover, .drop.over { border-color: var(--accent); background: var(--accent-weak); }
+  .drop strong { color: var(--accent); }
+  .drop small { display: block; color: var(--muted); margin-top: 6px; }
+  .info { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 14px 0 0; }
+  .info dt { color: var(--muted); }
+  .info dd { margin: 0; font-variant-numeric: tabular-nums; }
+  .row { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+  .row label.name { width: 120px; color: var(--muted); }
+  .row .hint { color: var(--muted); font-size: 13px; }
+  input[type=range] { width: 220px; accent-color: var(--accent); }
+  input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; }
+  select { font: inherit; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); }
+  .buttons { display: flex; gap: 10px; }
+  button, .btn { font: inherit; font-weight: 600; border-radius: 8px; padding: 9px 22px; border: 1px solid var(--line);
+                 background: var(--card); color: var(--text); cursor: pointer; text-decoration: none; display: inline-block; }
+  button.primary, .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .45; cursor: default; }
+  progress { width: 100%; height: 12px; margin: 16px 0 6px; accent-color: var(--accent); }
+  #status { font-variant-numeric: tabular-nums; min-height: 1.6em; }
+  #status.ok { color: var(--ok); } #status.err { color: var(--err); white-space: pre-wrap; }
+  .preview { display: block; width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 8px; margin-top: 12px; object-fit: contain; }
+  footer { color: var(--muted); font-size: 13px; margin-top: 24px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>動画高画質化<span>480p → 1080p</span></h1>
+  <p class="lead">ブラウザの中だけで変換します。動画はどこにも送信されません。</p>
+
+  <div id="unsupported" class="notice error" hidden>
+    このブラウザは動画の変換機能（WebCodecs / WebGL2）に対応していません。パソコンの Chrome か Edge で開いてください。
+  </div>
+
+  <section class="card">
+    <label id="drop" class="drop">
+      <input type="file" id="file" accept="video/*,.mkv,.ts,.mts,.m2ts,.mov" hidden>
+      <strong>動画を選ぶ</strong>、またはここにドラッグ＆ドロップ
+      <small>対応：MP4・MOV・MKV・WebM・TS（映像は H.264・HEVC・VP9・AV1）</small>
+    </label>
+    <dl id="info" class="info" hidden></dl>
+  </section>
+
+  <section class="card">
+    <h2>設定</h2>
+    <div class="row">
+      <label class="name" for="sharp">シャープさ</label>
+      <input type="range" id="sharp" min="0" max="1.5" step="0.1" value="0.7">
+      <span id="sharpVal">0.7</span>
+    </div>
+    <div class="row">
+      <label class="name" for="denoise">ノイズ軽減</label>
+      <input type="checkbox" id="denoise" checked>
+      <span class="hint">ブロックノイズやざらつきを少し抑えます</span>
+    </div>
+    <div class="row">
+      <label class="name" for="quality">画質</label>
+      <select id="quality">
+        <option value="high">標準（ファイル小さめ）</option>
+        <option value="veryhigh" selected>高画質（おすすめ）</option>
+      </select>
+    </div>
+    <div class="row" id="directRow" hidden>
+      <label class="name" for="direct">直接保存</label>
+      <input type="checkbox" id="direct">
+      <span class="hint">先に保存先を選び、少しずつ書き込みます（大きな動画向け）</span>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="buttons">
+      <button id="start" class="primary" disabled>変換開始</button>
+      <button id="cancel" disabled>中止</button>
+    </div>
+    <progress id="bar" max="1" value="0"></progress>
+    <div id="status">動画を選んでください</div>
+    <canvas id="preview" class="preview" width="640" height="360" hidden></canvas>
+  </section>
+
+  <section class="card" id="result" hidden>
+    <h2>完成</h2>
+    <video id="outVideo" class="preview" controls playsinline></video>
+    <div class="buttons" style="margin-top:12px">
+      <a id="download" class="btn primary" download>ダウンロード</a>
+    </div>
+  </section>
+
+  <footer>
+    処理は GPU（WebCodecs・WebGL2）で行います。Chrome / Edge 推奨。
+    DVD の MPEG-2、AVI（DivX / Xvid）、WMV など古い形式はブラウザで読めないため、MP4 などに変換してから使ってください。
+  </footer>
+</main>
+
+<script type="module">
+import {
+  Input, Output, Conversion, BlobSource, BufferTarget, StreamTarget, Mp4OutputFormat, VideoSample,
+  ALL_FORMATS, QUALITY_HIGH, QUALITY_VERY_HIGH, canEncodeVideo
+} from 'https://cdn.jsdelivr.net/npm/mediabunny@1.66.8/+esm';
+
+const TARGET_H = 1080;
+const $ = (id) => document.getElementById(id);
+const ui = {
+  file: $('file'), drop: $('drop'), info: $('info'), start: $('start'), cancel: $('cancel'),
+  bar: $('bar'), status: $('status'), preview: $('preview'), result: $('result'),
+  outVideo: $('outVideo'), download: $('download'), sharp: $('sharp'), sharpVal: $('sharpVal'),
+  denoise: $('denoise'), quality: $('quality'), direct: $('direct'), directRow: $('directRow'),
+};
+const state = { file: null, input: null, track: null, tw: 0, th: 0, duration: 0, conversion: null, writable: null, busy: false, url: null };
+
+// ---------- 対応チェック ----------
+const supported = 'VideoEncoder' in window && 'VideoDecoder' in window && !!document.createElement('canvas').getContext('webgl2');
+if (!supported) { $('unsupported').hidden = false; ui.drop.style.pointerEvents = 'none'; ui.drop.style.opacity = .5; }
+if ('showSaveFilePicker' in window) ui.directRow.hidden = false;
+
+// ---------- GPU での拡大処理（WebGL2） ----------
+const VERT = `#version 300 es
+void main(){ vec2 p = vec2(float((gl_VertexID<<1)&2), float(gl_VertexID&2)); gl_Position = vec4(p*2.0-1.0, 0.0, 1.0); }`;
+
+// ノイズ軽減：元サイズで 3x3 のバイラテラルフィルタ（輪郭は残して細かいざらつきだけ抑える）
+const FRAG_DENOISE = `#version 300 es
+precision highp float;
+uniform sampler2D uTex; uniform ivec2 uSize; uniform float uSigma;
+out vec4 o;
+void main(){
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  vec3 c = texelFetch(uTex, p, 0).rgb;
+  vec3 sum = vec3(0.0); float wsum = 0.0;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec3 s = texelFetch(uTex, clamp(p + ivec2(x, y), ivec2(0), uSize - 1), 0).rgb;
+    vec3 d = s - c;
+    float ws = (x == 0 && y == 0) ? 1.0 : ((x == 0 || y == 0) ? 0.6 : 0.36);
+    float w = ws * exp(-dot(d, d) / (2.0 * uSigma * uSigma));
+    sum += s * w; wsum += w;
+  }
+  o = vec4(sum / wsum, 1.0);
+}`;
+
+// 拡大：Catmull-Rom バイキュービック（16 点）
+const FRAG_UPSCALE = `#version 300 es
+precision highp float;
+uniform sampler2D uTex; uniform ivec2 uSrc; uniform vec2 uDst; uniform mat3 uColor;
+out vec4 o;
+vec4 cr(float t){ float t2 = t*t, t3 = t2*t;
+  return vec4(-0.5*t3 + t2 - 0.5*t, 1.5*t3 - 2.5*t2 + 1.0, -1.5*t3 + 2.0*t2 + 0.5*t, 0.5*t3 - 0.5*t2); }
+void main(){
+  vec2 pos = gl_FragCoord.xy / uDst * vec2(uSrc) - 0.5;
+  vec2 b = floor(pos); vec2 f = pos - b;
+  vec4 wx = cr(f.x), wy = cr(f.y);
+  vec3 acc = vec3(0.0);
+  for (int j = 0; j < 4; j++) {
+    vec3 row = vec3(0.0);
+    for (int i = 0; i < 4; i++) {
+      ivec2 q = clamp(ivec2(b) + ivec2(i - 1, j - 1), ivec2(0), uSrc - 1);
+      row += texelFetch(uTex, q, 0).rgb * wx[i];
+    }
+    acc += row * wy[j];
+  }
+  o = vec4(clamp(uColor * acc, 0.0, 1.0), 1.0);
+}`;
+
+// シャープ：アンシャープマスク（周囲の明暗の範囲で抑えて、白いふち＝ハローを出にくくする）
+const FRAG_SHARPEN = `#version 300 es
+precision highp float;
+uniform sampler2D uTex; uniform vec2 uSize; uniform float uAmount; uniform float uFlip;
+out vec4 o;
+void main(){
+  vec2 px = 1.0 / uSize;
+  vec2 uv = vec2(gl_FragCoord.x, uFlip > 0.5 ? uSize.y - gl_FragCoord.y : gl_FragCoord.y) * px;   // 画面表示用は上下反転
+  vec3 c = texture(uTex, uv).rgb;
+  vec3 blur = vec3(0.0), mn = c, mx = c;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec3 s = texture(uTex, uv + vec2(float(x), float(y)) * 1.25 * px).rgb;
+    float w = (x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0);
+    blur += s * w; mn = min(mn, s); mx = max(mx, s);
+  }
+  blur /= 16.0;
+  vec3 s = clamp(c + uAmount * (c - blur), mn - 0.03, mx + 0.03);
+  o = vec4(clamp(s, 0.0, 1.0), 1.0);
+}`;
+
+// 色変換：RGB → YUV（BT.709・リミテッドレンジ）を自前で行い、I420 の 3 面に詰める。
+// ブラウザのエンコーダーに RGB を渡すと、環境によって BT.601 で変換されたうえで BT.709 と記録され、色がずれるため。
+// 1 ピクセル（RGBA）に 4 画素分を入れる。uMode 0=Y, 1=U(Cb), 2=V(Cr)
+const FRAG_YUV = `#version 300 es
+precision highp float;
+uniform sampler2D uTex; uniform int uMode;
+out vec4 o;
+float luma(vec3 c){ return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+void main(){
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  vec4 r;
+  for (int k = 0; k < 4; k++) {
+    float v;
+    if (uMode == 0) {
+      v = (16.0 + 219.0 * luma(texelFetch(uTex, ivec2(p.x * 4 + k, p.y), 0).rgb)) / 255.0;
+    } else {
+      ivec2 q = ivec2((p.x * 4 + k) * 2, p.y * 2);
+      vec3 c = (texelFetch(uTex, q, 0).rgb + texelFetch(uTex, q + ivec2(1, 0), 0).rgb +
+                texelFetch(uTex, q + ivec2(0, 1), 0).rgb + texelFetch(uTex, q + ivec2(1, 1), 0).rgb) * 0.25;
+      float l = luma(c);
+      float d = (uMode == 1) ? (c.b - l) / 1.8556 : (c.r - l) / 1.5748;
+      v = (128.0 + 224.0 * d) / 255.0;
+    }
+    r[k] = v;
+  }
+  o = r;
+}`;
+
+// 色の補正（RGB で届いたコマ用）：色の情報が書かれていない SD 動画は、ブラウザが BT.709 として RGB にしてしまう。
+// 「BT.709 で戻された RGB」を「BT.601 で戻した RGB」に直す行列。
+function rgbToYcc(kr, kb) {
+  const kg = 1 - kr - kb;
+  return [[kr, kg, kb],
+          [-kr / (2 * (1 - kb)), -kg / (2 * (1 - kb)), 0.5],
+          [0.5, -kg / (2 * (1 - kr)), -kb / (2 * (1 - kr))]];
+}
+function inv3(m) {
+  const [[a, b, c], [d, e, f], [g, h, i]] = m;
+  const A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g;
+  const det = a * A + b * B + c * C;
+  return [[A / det, -(b * i - c * h) / det, (b * f - c * e) / det],
+          [B / det, (a * i - c * g) / det, -(a * f - c * d) / det],
+          [C / det, -(a * h - b * g) / det, (a * e - b * d) / det]];
+}
+const mul3 = (x, y) => x.map((r) => [0, 1, 2].map((j) => r[0] * y[0][j] + r[1] * y[1][j] + r[2] * y[2][j]));
+const FIX_601 = new Float32Array(mul3(inv3(rgbToYcc(0.299, 0.114)), rgbToYcc(0.2126, 0.0722)).flat());  // 行優先
+const IDENTITY3 = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+
+class Upscaler {
+  constructor(tw, th) {
+    this.tw = tw; this.th = th; this.sw = 0; this.sh = 0;
+    this.canvas = document.createElement('canvas');
+    this.canvas.width = tw; this.canvas.height = th;
+    const gl = this.canvas.getContext('webgl2', { preserveDrawingBuffer: true, antialias: false, alpha: false, premultipliedAlpha: false });
+    if (!gl) throw new Error('WebGL2 が使えません');
+    this.gl = gl;
+    this.src = document.createElement('canvas');
+    this.sctx = this.src.getContext('2d', { alpha: false });
+    this.pDen = this.program(FRAG_DENOISE);
+    this.pUp = this.program(FRAG_UPSCALE);
+    this.pSharp = this.program(FRAG_SHARPEN);
+    this.pYuv = this.program(FRAG_YUV);
+    this.texSrc = this.texture(gl.NEAREST);
+    this.texDen = this.texture(gl.NEAREST);
+    this.fbDen = gl.createFramebuffer();
+    [this.texUp, this.fbUp] = this.target(tw, th, gl.LINEAR);
+    [this.texOut, this.fbOut] = this.target(tw, th, gl.NEAREST);
+    [, this.fbY] = this.target(tw / 4, th, gl.NEAREST);
+    [, this.fbU] = this.target(tw / 8, th / 2, gl.NEAREST);
+    [, this.fbV] = this.target(tw / 8, th / 2, gl.NEAREST);
+    this.yuv = new Uint8Array(tw * th * 3 / 2);
+    this.vao = gl.createVertexArray();
+  }
+  target(w, h, filter) {
+    const gl = this.gl, tex = this.texture(filter), fb = gl.createFramebuffer();
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return [tex, fb];
+  }
+  program(frag) {
+    const gl = this.gl;
+    const mk = (type, src) => {
+      const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+      return s;
+    };
+    const p = gl.createProgram();
+    gl.attachShader(p, mk(gl.VERTEX_SHADER, VERT));
+    gl.attachShader(p, mk(gl.FRAGMENT_SHADER, frag));
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    const u = {};
+    for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i < n; i++) {
+      const name = gl.getActiveUniform(p, i).name; u[name] = gl.getUniformLocation(p, name);
+    }
+    return { p, u };
+  }
+  texture(filter) {
+    const gl = this.gl, t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return t;
+  }
+  resizeSource(sw, sh) {
+    const gl = this.gl;
+    this.sw = sw; this.sh = sh;
+    this.src.width = sw; this.src.height = sh;
+    gl.bindTexture(gl.TEXTURE_2D, this.texDen);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, sw, sh, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbDen);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.texDen, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+  pass(prog, tex, fb, w, h, setUniforms) {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.viewport(0, 0, w, h);
+    gl.useProgram(prog.p);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.uniform1i(prog.u.uTex, 0);
+    setUniforms(prog.u);
+    gl.bindVertexArray(this.vao);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  async render(sample, opts) {
+    const gl = this.gl;
+    const sw = sample.displayWidth, sh = sample.displayHeight;
+    if (sw !== this.sw || sh !== this.sh) this.resizeSource(sw, sh);
+    // 縦横比の補正が必要な動画（DVD など）は、ライブラリが先に RGB にしてから渡してくる
+    const isRgb = /^(RGB|BGR)/.test(sample.format ?? '');
+    let colorMat = IDENTITY3;
+    if (opts.fix601 && isRgb) {
+      colorMat = FIX_601;
+      sample.draw(this.sctx, 0, 0, sw, sh);
+    } else if (opts.fix601) {
+      // 生の YUV をコピーし、BT.601 の色情報を付け直してから描く（ブラウザに正しく RGB 変換させる）
+      const vf = sample.toVideoFrame();
+      try {
+        const rect = vf.visibleRect;
+        const opt = { rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height } };
+        const need = vf.allocationSize(opt);
+        if (!this.raw || this.raw.length < need) this.raw = new Uint8Array(need);
+        const layout = await vf.copyTo(this.raw, opt);
+        const fixed = new VideoFrame(this.raw, {
+          format: vf.format, codedWidth: rect.width, codedHeight: rect.height, layout,
+          displayWidth: vf.displayWidth, displayHeight: vf.displayHeight, timestamp: vf.timestamp,
+          colorSpace: { matrix: 'smpte170m', primaries: 'smpte170m', transfer: 'bt709', fullRange: vf.colorSpace.fullRange ?? false },
+        });
+        this.sctx.drawImage(fixed, 0, 0, sw, sh);
+        fixed.close();
+      } finally { vf.close(); }
+    } else {
+      sample.draw(this.sctx, 0, 0, sw, sh);
+    }
+    gl.bindTexture(gl.TEXTURE_2D, this.texSrc);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, this.src);
+
+    let cur = this.texSrc;
+    if (opts.denoise) {
+      this.pass(this.pDen, cur, this.fbDen, sw, sh, (u) => {
+        gl.uniform2i(u.uSize, sw, sh); gl.uniform1f(u.uSigma, 0.09);
+      });
+      cur = this.texDen;
+    }
+    this.pass(this.pUp, cur, this.fbUp, this.tw, this.th, (u) => {
+      gl.uniform2i(u.uSrc, sw, sh); gl.uniform2f(u.uDst, this.tw, this.th);
+      gl.uniformMatrix3fv(u.uColor, true, colorMat);
+    });
+    this.pass(this.pSharp, this.texUp, this.fbOut, this.tw, this.th, (u) => {
+      gl.uniform2f(u.uSize, this.tw, this.th); gl.uniform1f(u.uAmount, opts.sharp); gl.uniform1f(u.uFlip, 0);
+    });
+
+    // YUV（I420）に変換して読み出す
+    const { tw, th } = this;
+    const planes = [[this.fbY, tw / 4, th, 0], [this.fbU, tw / 8, th / 2, tw * th], [this.fbV, tw / 8, th / 2, tw * th * 5 / 4]];
+    planes.forEach(([fb, w, h, offset], mode) => {
+      this.pass(this.pYuv, this.texOut, fb, w, h, (u) => gl.uniform1i(u.uMode, mode));
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, this.yuv, offset);
+    });
+    const frame = new VideoFrame(this.yuv, {
+      format: 'I420', codedWidth: tw, codedHeight: th,
+      timestamp: sample.microsecondTimestamp, duration: sample.microsecondDuration,
+      colorSpace: { primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', fullRange: false },
+    });
+    return new VideoSample(frame);
+  }
+  // 画面のプレビュー用に、仕上がった絵を canvas に描く
+  drawPreview(ctx, w, h) {
+    const gl = this.gl;
+    this.pass(this.pSharp, this.texOut, null, this.tw, this.th, (u) => {
+      gl.uniform2f(u.uSize, this.tw, this.th); gl.uniform1f(u.uAmount, 0); gl.uniform1f(u.uFlip, 1);
+    });
+    ctx.drawImage(this.canvas, 0, 0, w, h);
+  }
+}
+
+// ---------- 補助 ----------
+// 幅は 8 の倍数・高さは 2 の倍数にそろえる（YUV に詰める処理の都合）
+const r8 = (v) => Math.max(8, Math.round(v / 8) * 8);
+const r2 = (v) => Math.max(2, Math.round(v / 2) * 2);
+function outputSize(w, h) {
+  const dar = w / h;
+  if (Math.abs(dar - 16 / 9) < 0.02) return [1920, TARGET_H];
+  if (Math.abs(dar - 4 / 3) < 0.02) return [1440, TARGET_H];
+  if (dar < 1) return [TARGET_H, r2(TARGET_H / dar)];   // 縦長の動画は短い辺を 1080 に（1080 は 8 の倍数）
+  return [r8(TARGET_H * dar), TARGET_H];
+}
+const fmtTime = (s) => {
+  if (!isFinite(s) || s < 0) s = 0;
+  s = Math.round(s);
+  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, sec = s % 60;
+  return h ? `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}` : `${m}:${String(sec).padStart(2, '0')}`;
+};
+const fmtSize = (b) => b >= 1e9 ? (b / 1e9).toFixed(2) + ' GB' : (b / 1e6).toFixed(1) + ' MB';
+const outName = (name) => name.replace(/\.[^.]+$/, '') + `_${TARGET_H}p.mp4`;
+function setStatus(text, cls = '') { ui.status.textContent = text; ui.status.className = cls; }
+function setInfo(rows) {
+  ui.info.innerHTML = '';
+  for (const [k, v] of rows) {
+    const dt = document.createElement('dt'); dt.textContent = k;
+    const dd = document.createElement('dd'); dd.textContent = v;
+    ui.info.append(dt, dd);
+  }
+  ui.info.hidden = false;
+}
+const REASONS = {
+  undecodable_source_codec: 'このブラウザでは読めない形式です',
+  no_encodable_target_codec: '書き出せる形式がありません',
+  unknown_source_codec: '形式が分かりません',
+  max_track_count_reached: 'トラック数の上限です',
+  max_track_count_of_type_reached: 'トラック数の上限です',
+  discarded_by_user: '除外',
+};
+
+// ---------- 動画を読み込む ----------
+async function loadFile(file) {
+  if (state.busy || !file) return;
+  state.file = file; state.input = null; state.track = null;
+  ui.start.disabled = true; ui.result.hidden = true;
+  setStatus('動画を調べています...');
+  try {
+    const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
+    const track = await input.getPrimaryVideoTrack();
+    if (!track) throw new Error('映像が入っていません。');
+    const w = await track.getDisplayWidth(), h = await track.getDisplayHeight();
+    const duration = await input.computeDuration();
+    const audio = await input.getPrimaryAudioTrack();
+    const canDecode = await track.canDecode();
+    const [tw, th] = outputSize(w, h);
+    const cs = canDecode ? (await track.getDecoderConfig())?.colorSpace : null;
+    const fix601 = !cs?.matrix && Math.min(w, h) <= 576;   // 色の情報なしの SD 動画
+    Object.assign(state, { input, track, tw, th, duration, fix601 });
+    setInfo([
+      ['ファイル', `${file.name}（${fmtSize(file.size)}）`],
+      ['元のサイズ', `${w} × ${h}`],
+      ['長さ', fmtTime(duration)],
+      ['映像の形式', track.codec ?? '不明'],
+      ['音声', audio ? (audio.codec ?? 'あり') : 'なし'],
+      ['色の扱い', fix601 ? 'SD 標準（BT.601）として読み込み' : (cs?.matrix ?? '自動')],
+      ['出力サイズ', `${tw} × ${th}`],
+    ]);
+    if (!canDecode) throw new Error(`この映像形式（${track.codec ?? '不明'}）はこのブラウザで読めません。`);
+    if (Math.min(w, h) >= TARGET_H) setStatus('この動画はすでに 1080p 以上です（変換はできます）');
+    else setStatus('準備ができました。［変換開始］を押してください');
+    if (!ui.directRow.hidden && file.size > 300e6) ui.direct.checked = true;
+    ui.start.disabled = false;
+  } catch (e) {
+    setStatus('読み込めませんでした：' + (e?.message ?? e), 'err');
+  }
+}
+
+ui.file.addEventListener('change', () => loadFile(ui.file.files[0]));
+ui.drop.addEventListener('dragover', (e) => { e.preventDefault(); ui.drop.classList.add('over'); });
+ui.drop.addEventListener('dragleave', () => ui.drop.classList.remove('over'));
+ui.drop.addEventListener('drop', (e) => { e.preventDefault(); ui.drop.classList.remove('over'); loadFile(e.dataTransfer.files[0]); });
+window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('drop', (e) => e.preventDefault());
+ui.sharp.addEventListener('input', () => { ui.sharpVal.textContent = Number(ui.sharp.value).toFixed(1); });
+
+function setBusy(b) {
+  state.busy = b;
+  ui.start.disabled = b || !state.track;
+  ui.cancel.disabled = !b;
+  ui.file.disabled = b;
+  for (const el of [ui.sharp, ui.denoise, ui.quality, ui.direct]) el.disabled = b;
+}
+
+// ---------- 変換 ----------
+async function start() {
+  if (state.busy || !state.track) return;
+  const { file, tw, th } = state;
+  ui.result.hidden = true;
+  if (state.url) { URL.revokeObjectURL(state.url); state.url = null; }
+
+  let target, writable = null;
+  try {
+    if (ui.direct.checked && 'showSaveFilePicker' in window) {
+      const handle = await window.showSaveFilePicker({
+        suggestedName: outName(file.name),
+        types: [{ description: 'MP4 動画', accept: { 'video/mp4': ['.mp4'] } }],
+      });
+      writable = await handle.createWritable();
+      target = new StreamTarget(writable, { chunked: true });
+    } else {
+      target = new BufferTarget();
+    }
+  } catch (e) {
+    if (e?.name !== 'AbortError') setStatus('保存先を開けませんでした：' + e.message, 'err');
+    return;
+  }
+
+  setBusy(true);
+  state.writable = writable;
+  ui.bar.value = 0;
+  setStatus('準備中...');
+  const pctx = ui.preview.getContext('2d');
+  ui.preview.width = 640; ui.preview.height = Math.round(640 * th / tw);
+  ui.preview.style.aspectRatio = `${tw} / ${th}`;
+  ui.preview.hidden = false;
+
+  try {
+    // 毎回新しく読み込み直す（前回の変換の状態を持ち越さない）
+    const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
+    const output = new Output({ format: new Mp4OutputFormat({ fastStart: writable ? false : 'in-memory' }), target });
+    const up = new Upscaler(tw, th);
+    const opts = { sharp: Number(ui.sharp.value), denoise: ui.denoise.checked, fix601: state.fix601 };
+    const quality = ui.quality.value === 'high' ? QUALITY_HIGH : QUALITY_VERY_HIGH;
+    const avcOk = await canEncodeVideo('avc', { width: tw, height: th }).catch(() => false);
+
+    let lastPreview = 0;
+    const video = {
+      forceTranscode: true,
+      allowTransformationMetadata: false,
+      quality,
+      processedWidth: tw,
+      processedHeight: th,
+      process: async (sample) => {
+        const out = await up.render(sample, opts);
+        const now = performance.now();
+        if (now - lastPreview > 400) { lastPreview = now; up.drawPreview(pctx, ui.preview.width, ui.preview.height); }
+        return out;
+      },
+    };
+    if (avcOk) video.codec = 'avc';
+
+    const conversion = await Conversion.init({ input, output, tracks: 'primary', video, audio: {} });
+    state.conversion = conversion;
+    if (!conversion.isValid || !conversion.utilizedTracks.some((t) => t.type === 'video')) {
+      const why = conversion.discardedTracks.map((d) => `${d.track.type === 'video' ? '映像' : '音声'}：${REASONS[d.reason] ?? d.reason}`).join('\n');
+      throw new Error('この動画は変換できません。\n' + why);
+    }
+    const audioDropped = conversion.discardedTracks.some((d) => d.track.type === 'audio');
+
+    const t0 = performance.now();
+    conversion.onProgress = (p, processed) => {
+      ui.bar.value = p;
+      const el = (performance.now() - t0) / 1000;
+      const speed = el > 0 ? processed / el : 0;
+      const eta = p > 0.02 ? el * (1 - p) / p : NaN;
+      setStatus(`変換中 ${(p * 100).toFixed(0)}%　経過 ${fmtTime(el)}　` +
+                (isFinite(eta) ? `残り約 ${fmtTime(eta)}　` : '') +
+                (speed ? `速さ ${speed.toFixed(2)}倍速` : ''));
+    };
+
+    await conversion.execute();
+    const el = (performance.now() - t0) / 1000;
+    ui.bar.value = 1;
+    const speed = state.duration ? `（${(state.duration / el).toFixed(2)}倍速）` : '';
+    const note = audioDropped ? '\n※ 音声はこのブラウザで扱えない形式のため入っていません。' : '';
+
+    if (writable) {
+      setStatus(`完了しました。保存先に書き込みました。所要時間 ${fmtTime(el)}${speed}${note}`, 'ok');
+    } else {
+      const blob = new Blob([target.buffer], { type: 'video/mp4' });
+      state.url = URL.createObjectURL(blob);
+      ui.outVideo.src = state.url;
+      ui.download.href = state.url;
+      ui.download.download = outName(file.name);
+      ui.download.textContent = `ダウンロード（${fmtSize(blob.size)}）`;
+      ui.result.hidden = false;
+      setStatus(`完了しました。所要時間 ${fmtTime(el)}${speed}${note}`, 'ok');
+    }
+  } catch (e) {
+    if (e?.name === 'ConversionCanceledError' || state.conversion?.state === 'canceled') {
+      setStatus('中止しました');
+      ui.bar.value = 0;
+    } else {
+      console.error(e);
+      setStatus('変換に失敗しました：' + (e?.message ?? e), 'err');
+    }
+    if (writable) { try { await writable.abort(); } catch {} }
+  } finally {
+    state.conversion = null; state.writable = null;
+    setBusy(false);
+  }
+}
+
+ui.start.addEventListener('click', start);
+ui.cancel.addEventListener('click', async () => {
+  if (state.conversion) { setStatus('中止しています...'); await state.conversion.cancel(); }
+});
+window.addEventListener('beforeunload', (e) => { if (state.busy) { e.preventDefault(); e.returnValue = ''; } });
+</script>
+</body>
+</html>
